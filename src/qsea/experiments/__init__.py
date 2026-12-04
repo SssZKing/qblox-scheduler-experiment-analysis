@@ -13,6 +13,7 @@ _EXPORTS = {
     "set_datadir": "qsea.experiments.datadir",
     "CalibrationNodes": "qsea.experiments.calibration_nodes",
     "HP83732B": "qsea.experiments.hp83732b",
+    "DG645": "qsea.experiments.dg645",
     "set_datadir_from_env": "qsea.experiments.datadir",
     "save_retrieve_acquisition_dataset": "qsea.experiments.saving",
 }

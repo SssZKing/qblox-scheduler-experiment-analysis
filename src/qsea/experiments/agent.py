@@ -128,6 +128,7 @@ def make_agent(
     dummy: bool = False,
     datadir=None,
     snapshot_name: str | None = "quantum_device",
+    twpa_markers: bool = True,
 ):
     """A ``HardwareAgent`` for the lab device.
 
@@ -150,6 +151,10 @@ def make_agent(
         Name of the :class:`DeviceSnapshot` instrument (None: add no snapshot instruments).
         It and the :class:`ElementSnapshot` instruments replace existing instruments of the
         same name. Elements or edges added to the device later are not snapshotted.
+    twpa_markers
+        Install the TWPA marker compile pass on the device
+        (:func:`qsea.schedules.twpa.install_twpa_measure`): the schedule builders add plain
+        ``Measure`` operations and rely on it for the pump marker.
     """
     from qblox_scheduler.qblox.hardware_agent import HardwareAgent
 
@@ -165,6 +170,10 @@ def make_agent(
     if isinstance(hardware_config, (str, Path)):
         hardware_config = load_hardware_config(hardware_config)
 
+    if twpa_markers:
+        from qsea.schedules.twpa import install_twpa_measure
+
+        install_twpa_measure(device)
     if datadir is None:
         try:
             datadir = get_datadir()

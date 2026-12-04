@@ -1,27 +1,30 @@
 """Two-qubit schedules: RB, iSWAP characterisation, state/process tomography and GST.
 
 The builders live in their own modules (``gates``, ``phase``, ``rb``, ``iswap``,
-``tomography``, ``gst``). This module re-exports them, so imports from
-``qsea.schedules.two_qubit`` keep working. ``RBAnalysis`` moved to ``qsea.fitting.rb``
+``tomography``, ``gst``, ``active_reset_blocks``). This module re-exports them, so imports
+from ``qsea.schedules.two_qubit`` keep working. ``RBAnalysis`` moved to ``qsea.fitting.rb``
 and is re-exported here too.
+
+The run-time knobs (``iSWAP_DELAY``, ``ISWAP_LEAD``, ``ACTIVE_RESET``, ... see
+``qsea.schedules.settings.KNOBS``) are not copies: reading ``two_qubit.ISWAP_LEAD`` returns
+``settings.ISWAP_LEAD`` and assigning ``two_qubit.ISWAP_LEAD = x`` sets it.
 """
 
 from __future__ import annotations
 
 from qsea.fitting.rb import RBAnalysis
+from qsea.schedules import settings as _settings
 from qsea.schedules.gates import (
-    ISWAP_CONSECUTIVE_GAP,
-    ISWAP_SETTLE,
     add_clifford,
     add_layers,
     index_to_operation,
     iSWAP,
-    iSWAP_DELAY,
 )
 from qsea.schedules.gst import (
     GST_pre_build,
     GST_schedule,
     add_pygsti_circuit,
+    gst_iswap_runs,
     pygsti_circuit_to_gate_decomposition,
     pygsti_circuit_to_operation,
 )
@@ -37,10 +40,8 @@ from qsea.schedules.iswap import (
     pump_probe_swap_schedule,
 )
 from qsea.schedules.phase import (
-    AC_STARK_PHASE_Q0,
-    AC_STARK_PHASE_Q1,
-    PUMP_OFF_DBM,
     compute_iswap_t1,
+    iswap_context_phases,
 )
 from qsea.schedules.rb import (
     randomized_benchmarking_schedule,
@@ -54,17 +55,13 @@ from qsea.schedules.tomography import (
 )
 
 __all__ = [
-    "iSWAP_DELAY",
-    "ISWAP_SETTLE",
-    "ISWAP_CONSECUTIVE_GAP",
+    *_settings.KNOBS,
     "iSWAP",
     "add_clifford",
     "add_layers",
     "index_to_operation",
-    "PUMP_OFF_DBM",
-    "AC_STARK_PHASE_Q0",
-    "AC_STARK_PHASE_Q1",
     "compute_iswap_t1",
+    "iswap_context_phases",
     "randomized_benchmarking_schedule",
     "simultaneous_randomized_benchmarking_schedule",
     "iswap_pulsed_pump_schedule",
@@ -83,7 +80,10 @@ __all__ = [
     "add_pygsti_circuit",
     "pygsti_circuit_to_gate_decomposition",
     "pygsti_circuit_to_operation",
+    "gst_iswap_runs",
     "GST_pre_build",
     "GST_schedule",
     "RBAnalysis",
 ]
+
+_settings.forward_knobs(__name__)

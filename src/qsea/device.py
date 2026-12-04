@@ -16,7 +16,8 @@ To carry a qqea (quantify-scheduler) device over, convert the snapshot of a data
 
 What the conversion changes:
 
-- ``rxy.motzoi`` becomes ``rxy.beta = motzoi * sigma`` with ``sigma = duration / 8``.
+- ``rxy.motzoi`` becomes ``rxy.beta = motzoi * sigma`` with ``sigma = duration / 8`` (also for the e-f pulse
+  ``rxy12`` of qqea >= 0.2.0, whose elements become ``qsea.schedules.elements.TransmonElementEF``).
   quantify-scheduler's DRAG derivative was ``-motzoi * (t - mu) / sigma * G(t)``;
   qblox-scheduler's is ``-beta * (t - mu) / sigma**2 * G(t)``, so this keeps the pulse
   identical (checked sample by sample).
@@ -54,7 +55,8 @@ DRAG_NR_SIGMA = 4
 # qqea submodule parameter -> qblox-scheduler name, per submodule
 _RENAMED = {("measure", "acq_channel"): "acq_label"}
 # parameters that no longer exist and carry no information we need
-_DROPPED = {("measure", "acq_weights_sampling_rate"), ("rxy", "reference_magnitude"), ("rxy", "motzoi")}
+_DROPPED = {("measure", "acq_weights_sampling_rate"), ("rxy", "reference_magnitude"), ("rxy", "motzoi"),
+            ("rxy12", "motzoi")}
 
 
 def drag_beta_from_motzoi(motzoi: float, duration: float, nr_sigma: float = DRAG_NR_SIGMA) -> float:
@@ -67,6 +69,7 @@ def register_device_types() -> None:
     import qblox_applications.qblox_scheduler.superconducting.transmon  # noqa: F401
 
     import qsea.schedules.edges  # noqa: F401
+    import qsea.schedules.elements  # noqa: F401  (TransmonElementEF)
 
 
 def load_quantum_device(path: str | Path):
@@ -123,7 +126,6 @@ def _weights(value):
 
 def _set_element(element, snap: dict, report: list[str]) -> None:
     subs = snap.get("submodules", {})
-    rxy = subs.get("rxy", {}).get("parameters", {})
     for sub_name, sub in subs.items():
         target = getattr(element, sub_name, None)
         if target is None:
@@ -143,10 +145,12 @@ def _set_element(element, snap: dict, report: list[str]) -> None:
             elif value is None:
                 continue
             setattr(target, new_name, value)
-    if "motzoi" in rxy:
-        motzoi, duration = _value(rxy["motzoi"]), element.rxy.duration
-        beta = drag_beta_from_motzoi(motzoi, duration)
-        element.rxy.beta = 0.0 if math.isnan(beta) else beta
+    for sub_name in ("rxy", "rxy12"):
+        params = subs.get(sub_name, {}).get("parameters", {})
+        target = getattr(element, sub_name, None)
+        if "motzoi" in params and target is not None:
+            beta = drag_beta_from_motzoi(_value(params["motzoi"]), target.duration)
+            target.beta = 0.0 if math.isnan(beta) else beta
 
 
 def quantum_device_from_snapshot(snapshot: dict | str | Path, name: str | None = None):
@@ -161,6 +165,7 @@ def quantum_device_from_snapshot(snapshot: dict | str | Path, name: str | None =
     from qblox_scheduler import QuantumDevice
 
     from qsea.schedules.edges import CompositeiSWAPEdge
+    from qsea.schedules.elements import TransmonElementEF
 
     instruments = _load_snapshot(snapshot)
     qd_params = instruments["quantum_device"]["parameters"]
@@ -171,7 +176,9 @@ def quantum_device_from_snapshot(snapshot: dict | str | Path, name: str | None =
 
     report: list[str] = []
     for element_name in _value(qd_params["elements"]):
-        element = BasicTransmonElement(name=element_name)
+        # qqea >= 0.2.0: an element with the e-f pulse submodule becomes a TransmonElementEF
+        has_rxy12 = "rxy12" in instruments[element_name].get("submodules", {})
+        element = (TransmonElementEF if has_rxy12 else BasicTransmonElement)(name=element_name)
         _set_element(element, instruments[element_name], report)
         device.add_element(element)
 

@@ -1,4 +1,8 @@
-"""The iSWAP gate and the Clifford-to-operation mapping shared by all two-qubit builders."""
+"""The iSWAP gate and the Clifford-to-operation mapping shared by all two-qubit builders.
+
+The iSWAP placement (``ISWAP_LEAD``, ``iSWAP_DELAY``, ``ISWAP_SETTLE``) is read from
+:mod:`qsea.schedules.settings` each time ``index_to_operation`` is called.
+"""
 
 from __future__ import annotations
 
@@ -6,33 +10,11 @@ import numpy as np
 from qblox_scheduler.schedules.schedule import TimeableSchedule
 from qblox_scheduler.operations import X90, Y90, IdlePulse, Operation, Rxy, X, Y
 
+from qsea.schedules import settings
 from qsea.schedules.clifford.clifford_group import (
     SingleQubitClifford,
     TwoQubitClifford,
 )
-
-# iSWAP_DELAY = 38e-9
-iSWAP_DELAY = 120e-9
-
-
-# Extra idle after every iSWAP (and sqrt-iSWAP) before the next operation, on top of the
-# iSWAP_DELAY that waits for the RF to switch off. Measured 2026-10-02: a pump pulse changes
-# the sum Stark phase of the NEXT iSWAP with a ~20 ns time constant -- back-to-back iSWAPs
-# (26 ns RF gap) carry ~28 deg less sum phase per pair than iSWAPs >= ~100 ns apart, and a
-# train of them shows a ~25 deg one-time phase. 0 keeps the original timing; ~100e-9 makes
-# every iSWAP see the same (isolated) context. Read at call time, so it can be changed live:
-# set qsea.schedules.gates.ISWAP_SETTLE (setting the name re-exported by two_qubit has no effect).
-ISWAP_SETTLE = 0.0
-
-
-# Extra idle inserted only between CONSECUTIVE iSWAPs (no single-qubit layer between them) in
-# pyGSTi circuits, so that every iSWAP in GST sees the isolated context the Stark phases are
-# calibrated in. 1Q gate -> iSWAP and iSWAP -> 1Q gate need no extra time (checked 2026-10-02
-# with a software iSWAP_DELAY scan: >= 15 ns margin before, >= 40 ns after). Measured memory of
-# a pump pulse on the next iSWAP: 24 deg/pair with tau ~10 ns plus 10 deg/pair with tau ~80 ns;
-# 100 ns leaves ~2.9 deg/pair (~1.4 deg/gate).
-# Read at call time; change it live through qsea.schedules.gates.ISWAP_CONSECUTIVE_GAP.
-ISWAP_CONSECUTIVE_GAP = 100e-9
 
 
 class iSWAP(Operation):
@@ -108,9 +90,10 @@ def add_layers(
 
     Each layer used to be a sub-schedule, which qblox-scheduler normalises so that nothing
     in it starts before its start. The iSWAP pump marker deliberately starts
-    ``iSWAP_DELAY - 26 ns`` before its slot, overlapping the previous gate, so its RF arrives
-    26 ns after that gate; inside a sub-schedule that lead is lost and every iSWAP slips by
-    94 ns. Adding the operations to ``sched`` itself keeps the lead. Zero-length
+    ``pump_latency() - ISWAP_LEAD`` before its slot (``qsea.schedules.settings``), overlapping
+    the previous gate, so its RF arrives ``ISWAP_LEAD`` after that gate; inside a sub-schedule
+    that lead is lost and every iSWAP slips by that much. Adding the operations to ``sched``
+    itself keeps the lead. Zero-length
     ``IdlePulse`` markers stand in for the sub-schedules' start and end points.
 
     Returns the schedulable marking the end of the block (the next operation added
@@ -187,7 +170,7 @@ def _clifford_layers(
             op = pycqed_operation_map[gate](qubits)
             if op is not None:
                 if gate == 'iSWAP':
-                    ops.append((op, 26e-9 - iSWAP_DELAY))
+                    ops.append((op, settings.ISWAP_LEAD - settings.pump_latency()))
                     # The AC-Stark phase (part 3) is NOT applied here as a bare
                     # constant Rz: it is carried in _iswap_rz_corrections'
                     # register so that the iSWAP's c_q0 <-> c_q1 exchange
@@ -195,7 +178,7 @@ def _clifford_layers(
                     # correction pair the caller inserts after this block. See
                     # _iswap_rz_corrections for why the constant form is wrong
                     # from the second iSWAP of a block onwards.
-                    ops.append((IdlePulse(duration=iSWAP_DELAY + ISWAP_SETTLE), None))
+                    ops.append((IdlePulse(duration=settings.pump_latency() + settings.ISWAP_SETTLE), None))
                 else:
                     ops.append((op, operation_buffer_time))
         if ops:
