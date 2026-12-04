@@ -84,6 +84,22 @@ def test_device_from_snapshot():
     assert device.cfg_sched_repetitions == 200
 
 
+def test_device_from_snapshot_with_rxy12(tmp_path):
+    """qqea >= 0.2.0: an element with the e-f pulse submodule becomes a TransmonElementEF, motzoi -> beta."""
+    from qsea.schedules.elements import TransmonElementEF
+
+    snap = _snapshot()
+    snap["instruments"]["qubit1"]["submodules"]["rxy12"] = _params(amp180=0.3, motzoi=0.1, duration=400e-9)
+    device = quantum_device_from_snapshot(snap)
+    q1, q2 = device.get_element("qubit1"), device.get_element("qubit2")
+    assert isinstance(q1, TransmonElementEF) and not isinstance(q2, TransmonElementEF)
+    assert (q1.rxy12.amp180, q1.rxy12.duration) == (0.3, 400e-9)
+    assert q1.rxy12.beta == pytest.approx(0.1 * 400e-9 / 8)
+    assert q1.rxy.beta == pytest.approx(-0.05 * 100e-9 / 8)
+    save_quantum_device(device, tmp_path / "qd.json")
+    assert isinstance(load_quantum_device(tmp_path / "qd.json").get_element("qubit1"), TransmonElementEF)
+
+
 def test_hardware_config_conversion():
     config = convert_hardware_config(_snapshot()["instruments"]["quantum_device"]["parameters"]
                                      ["hardware_config"]["value"])

@@ -42,6 +42,10 @@ def _markers(qd, schedule, port):
 def test_twpa_pump_setting(device):
     q1 = device.get_element("qubit1")
     build = lambda: sq.t1_sched(times=np.array([1e-6, 2e-6]), qubit=q1)  # noqa: E731
+    # the builders add plain Measures; the markers come from the compile pass
+    assert _markers(device, build(), "qubit1:switch") == 0
+    twpa.install_twpa_measure(device)
+    assert twpa.twpa_measure_installed(device)
     assert twpa.twpa_pump_enabled("qubit1")
     assert _markers(device, build(), "qubit1:switch") == 2
 
@@ -53,6 +57,31 @@ def test_twpa_pump_setting(device):
 
     twpa.set_twpa_pump("qubit1", True)
     assert _markers(device, build(), "qubit1:switch") == 2
+
+    twpa.uninstall_twpa_measure(device)
+    assert not twpa.twpa_measure_installed(device)
+    assert _markers(device, build(), "qubit1:switch") == 0
+
+
+def test_twpa_pass_timing_matches_measure_with_twpa(device):
+    """A marker from the compile pass sits where measure_with_twpa put it by hand."""
+    from qblox_scheduler.operations import IdlePulse, Measure
+
+    def first_marker(schedule):
+        compiled = SerialCompiler(name="test").compile(schedule, config=device.generate_compilation_config())
+        t = compiled.timing_table.data
+        marker = t[(t.port == "qubit1:switch")].iloc[0]
+        tone = t[(t.port == "qubit1:res") & ~t.is_acquisition].iloc[0]
+        return marker.abs_time - tone.abs_time, marker.duration
+
+    by_hand = TimeableSchedule("by hand")
+    by_hand.add(IdlePulse(2e-6))
+    twpa.measure_with_twpa(by_hand, "qubit1", readout_duration=2e-6, coords={"acq_index": 0})
+    by_pass = TimeableSchedule("by pass")
+    by_pass.add(IdlePulse(2e-6))
+    by_pass.add(Measure("qubit1", coords={"acq_index": 0}))
+    twpa.install_twpa_measure(device)
+    assert first_marker(by_pass) == pytest.approx(first_marker(by_hand))
 
 
 def test_acquisition_names():
