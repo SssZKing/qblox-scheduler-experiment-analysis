@@ -1,22 +1,22 @@
 """Offline quantum device for the schedule tests.
 
 The device is a qsea device JSON (``qsea.device.load_quantum_device``) with its hardware config: two transmons and
-their iSWAP edge. Schedules compile all the way to Q1ASM with it; no instrument is contacted. By default these are the
-repository's ``configs/quantum_device.json`` and ``configs/hardware_config.json``; ``QSEA_DEVICE`` and
-``QSEA_HARDWARE_CONFIG`` point to other files (e.g. the device's own, kept outside this repository).
+their iSWAP edge. Schedules compile all the way to Q1ASM with it; no instrument is contacted. It is the device folder
+named by ``QSEA_DEVICE_DIR`` (a real device, kept outside this repository) or else the example device in
+``examples/device/`` (made-up values).
 """
 
 from __future__ import annotations
 
-import os
 import types
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-DEVICE = Path(os.environ.get("QSEA_DEVICE", ROOT / "configs" / "quantum_device.json"))
-HARDWARE_CONFIG = Path(os.environ.get("QSEA_HARDWARE_CONFIG", ROOT / "configs" / "hardware_config.json"))
+from qsea.device import EXAMPLE_DEVICE_DIR, device_dir
+
+DEVICE_DIR = device_dir() or EXAMPLE_DEVICE_DIR
+DEVICE = DEVICE_DIR / "quantum_device.json"
+HARDWARE_CONFIG = DEVICE_DIR / "hardware_config.json"
 
 
 def build_device():
@@ -24,7 +24,7 @@ def build_device():
     from qsea.device import load_hardware_config, load_quantum_device
 
     if not DEVICE.exists() or not HARDWARE_CONFIG.exists():
-        pytest.skip(f"device files not available ({DEVICE}, {HARDWARE_CONFIG}); set QSEA_DEVICE / QSEA_HARDWARE_CONFIG")
+        pytest.skip(f"device files not available ({DEVICE}, {HARDWARE_CONFIG}); check QSEA_DEVICE_DIR")
     qd = load_quantum_device(DEVICE)
     qd.hardware_config = load_hardware_config(HARDWARE_CONFIG)
     edge = next(iter(qd.edges.values()))

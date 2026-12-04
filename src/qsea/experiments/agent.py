@@ -1,10 +1,11 @@
-"""The ``HardwareAgent`` that runs schedules on the cluster, set up from ``configs/``.
+"""The ``HardwareAgent`` that runs schedules on the cluster, set up from the device folder (``QSEA_DEVICE_DIR``).
 
 ::
 
     from qsea.experiments.agent import make_agent
     agent = make_agent(cluster_ip="...")        # or set QBLOX_CLUSTER_IP
-    agent = make_agent(dummy=True)              # a qblox-instruments dummy cluster
+    agent = make_agent(dummy=True)              # a qblox-instruments dummy cluster (the example device
+                                                # unless QSEA_DEVICE_DIR is set)
     device = agent.quantum_device               # the QuantumDevice the nodes update
 
 ``make_agent`` also adds qcodes instruments that only exist to be snapshotted, because
@@ -26,9 +27,8 @@ from pathlib import Path
 
 from qcodes.instrument import Instrument
 
-__all__ = ["CONFIGS", "CLUSTER_IP_ENV_VAR", "DeviceSnapshot", "ElementSnapshot", "make_agent"]
+__all__ = ["CLUSTER_IP_ENV_VAR", "DeviceSnapshot", "ElementSnapshot", "make_agent"]
 
-CONFIGS = Path(__file__).resolve().parents[3] / "configs"
 CLUSTER_IP_ENV_VAR = "QBLOX_CLUSTER_IP"
 
 
@@ -130,14 +130,16 @@ def make_agent(
     snapshot_name: str | None = "quantum_device",
     twpa_markers: bool = True,
 ):
-    """A ``HardwareAgent`` for the lab device.
+    """A ``HardwareAgent`` for the device.
 
     Parameters
     ----------
     device
-        ``QuantumDevice``, or a path to its JSON. Defaults to ``configs/quantum_device.json``.
+        ``QuantumDevice``, or a path to its JSON. Defaults to ``quantum_device.json`` in the device folder
+        (``QSEA_DEVICE_DIR``, :func:`qsea.device.device_dir`); with ``dummy`` and no device folder, the example
+        device (:data:`qsea.device.EXAMPLE_DEVICE_DIR`).
     hardware_config
-        Hardware config dict, or a path to its JSON. Defaults to ``configs/hardware_config.json``.
+        Hardware config dict, or a path to its JSON. Defaults to ``hardware_config.json`` in the same folder.
     cluster_ip
         Address of the cluster, added to the hardware config at run time (it is kept out of
         the repo). Defaults to the ``QBLOX_CLUSTER_IP`` environment variable. Not needed with
@@ -158,15 +160,22 @@ def make_agent(
     """
     from qblox_scheduler.qblox.hardware_agent import HardwareAgent
 
-    from qsea.device import load_hardware_config, load_quantum_device
+    from qsea.device import DEVICE_DIR_ENV_VAR, EXAMPLE_DEVICE_DIR, device_dir, load_hardware_config, load_quantum_device
     from qsea.experiments.datadir import get_datadir, set_datadir
 
+    if device is None or hardware_config is None:
+        folder = device_dir()
+        if folder is None:
+            if not dummy:
+                raise ValueError(f"No device: pass device= and hardware_config=, or set {DEVICE_DIR_ENV_VAR} to the "
+                                 "folder with quantum_device.json and hardware_config.json.")
+            folder = EXAMPLE_DEVICE_DIR
     if device is None:
-        device = CONFIGS / "quantum_device.json"
+        device = folder / "quantum_device.json"
     if isinstance(device, (str, Path)):
         device = load_quantum_device(device)
     if hardware_config is None:
-        hardware_config = CONFIGS / "hardware_config.json"
+        hardware_config = folder / "hardware_config.json"
     if isinstance(hardware_config, (str, Path)):
         hardware_config = load_hardware_config(hardware_config)
 

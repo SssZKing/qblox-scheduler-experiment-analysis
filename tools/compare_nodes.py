@@ -1,6 +1,6 @@
-"""Check that the qsea calibration nodes behave like qqea's on the lab device.
+"""Check that the qsea calibration nodes behave like qqea's on a device.
 
-Runs every node on a qblox-instruments dummy cluster with the lab device, in qqea (the
+Runs every node on a qblox-instruments dummy cluster with the device, in qqea (the
 ``qblox_env`` stack: quantify-scheduler, ``ScheduleGettable``, instrument coordinator) and in
 qsea (qblox-scheduler ``HardwareAgent``, :class:`qsea.experiments.gettable.ScheduleGettable`).
 Schedules are compiled and uploaded to the dummy cluster on both sides; only the acquired
@@ -10,15 +10,19 @@ node it compares the returned ``(ok, value)``, the device parameters the node wr
 every dataset it saved (variables, coordinates, their names/units and values, and the
 dataset attributes).
 
+The device is the example device (``examples/device/``) by default, or the device folder given
+with ``--device-dir`` (a real device, kept outside this repository; its reference is
+``<folder>/reference/qqea-v0.2.0-lab-nodes.json``).
+
 The reference comes from qqea (Python 3.9, qblox_env pins, see
 ``tests/schedules/reference/README.md``)::
 
     python tools/compare_nodes.py dump-qqea --qqea <qqea checkout> \\
-        --out tests/experiments/reference/qqea-v0.2.0-lab-nodes.json
+        --out tests/experiments/reference/qqea-v0.2.0-example-nodes.json
 
 and is compared in ``qbs_env``::
 
-    python tools/compare_nodes.py
+    python tools/compare_nodes.py [--device-dir <device folder>]
 
 qqea's DRAG node calibrates ``rxy.motzoi``, qsea's ``rxy.beta``; the reference's motzoi
 values are compared as ``beta = motzoi * rxy.duration / 8``.
@@ -39,7 +43,18 @@ import numpy as np
 sys.dont_write_bytecode = True
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE = os.path.join(REPO, "tests", "experiments", "reference", "qqea-v0.2.0-lab-nodes.json")
+REFERENCE = os.path.join(REPO, "tests", "experiments", "reference", "qqea-v0.2.0-example-nodes.json")
+LAB_REFERENCE = "qqea-v0.2.0-lab-nodes.json"  # in <device folder>/reference/
+EXAMPLE_DEVICE_DIR = os.path.join(REPO, "examples", "device")
+
+
+def device_files(device_dir=None):
+    """(device JSON, hardware config JSON, reference) of a device folder, or of the example device."""
+    if device_dir is None:
+        return (os.path.join(EXAMPLE_DEVICE_DIR, "quantum_device.json"),
+                os.path.join(EXAMPLE_DEVICE_DIR, "hardware_config.json"), REFERENCE)
+    return (os.path.join(device_dir, "quantum_device.json"), os.path.join(device_dir, "hardware_config.json"),
+            os.path.join(device_dir, "reference", LAB_REFERENCE))
 ACQ_DELAY = 216e-9
 DRAG_MOTZOI = np.linspace(-0.1, 0.1, 9)
 
@@ -283,17 +298,16 @@ def _load_tool(path, name):
 # --------------------------------------------------------------------------
 # qqea side (quantify-scheduler stack)
 # --------------------------------------------------------------------------
-def dump_qqea(qqea, snapshot, only):
-    """Reference side, set up by ``tools/qqea_side.py``; the lab device is ``snapshot`` or, if None, ``configs/``."""
+def dump_qqea(qqea, snapshot, only, device_dir=None):
+    """Reference side, set up by ``tools/qqea_side.py``; the device is ``snapshot`` or, if None, the device folder."""
     sys.path.insert(0, os.path.join(qqea, "src"))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import qqea_side
 
     tmp = tempfile.mkdtemp(prefix="qqea_nodes_snapshot_")
     if snapshot is None:
-        snapshot = qqea_side.write_snapshot(os.path.join(REPO, "configs", "quantum_device.json"),
-                                            os.path.join(REPO, "configs", "hardware_config.json"),
-                                            os.path.join(tmp, "snapshot.json"))
+        device, hardware, _ = device_files(device_dir)
+        snapshot = qqea_side.write_snapshot(device, hardware, os.path.join(tmp, "snapshot.json"))
     import quantify_scheduler.gettables as qs_gettables
     from qcodes.instrument import Instrument
     from quantify_core.data import handling as dh
@@ -379,7 +393,7 @@ def dump_qqea(qqea, snapshot, only):
 # --------------------------------------------------------------------------
 # qsea side (qblox-scheduler stack)
 # --------------------------------------------------------------------------
-def dump_qsea(only):
+def dump_qsea(only, device_dir=None):
     from qcodes.instrument import Instrument
     from quantify_core.data import handling as dh
     from quantify_core.measurement import MeasurementControl
@@ -391,6 +405,7 @@ def dump_qsea(only):
     from qsea.experiments.datadir import set_datadir
     from qsea.schedules import twpa
 
+    device, hardware, _ = device_files(device_dir)
     original_get, original_run = gettable_module.ScheduleGettable.get, runners.run_schedule
     counter = {}
 
@@ -421,7 +436,7 @@ def dump_qsea(only):
             counter.clear()
             twpa._TWPA_PUMP.clear()
             set_datadir(tempfile.mkdtemp(prefix="qsea_nodes_"))
-            agent = dry_run.dummy_agent()
+            agent = dry_run.dummy_agent(device, hardware)
             meas_ctrl = MeasurementControl("meas_ctrl")
             meas_ctrl.verbose(False)
             nodes = CalibrationNodes(agent, meas_ctrl, ACQ_DELAY)
@@ -512,20 +527,23 @@ def main():
     sub = parser.add_subparsers(dest="cmd")
     d = sub.add_parser("dump-qqea", help="write the reference from qqea (qblox_env stack)")
     d.add_argument("--qqea", required=True)
-    d.add_argument("--snapshot", help="dataset snapshot.json with the lab device (default: configs/)")
+    d.add_argument("--snapshot", help="dataset snapshot.json with the device (default: the device folder)")
     d.add_argument("--out", required=True)
+    d.add_argument("--device-dir", default=argparse.SUPPRESS, help="device folder (default: the example device)")
     d.add_argument("--only", default="")
     parser.add_argument("--only", default="")
-    parser.add_argument("--reference", default=REFERENCE)
+    parser.add_argument("--device-dir", help="device folder (quantum_device.json, hardware_config.json, reference/); "
+                                             "default: the example device")
+    parser.add_argument("--reference", help="reference dump (default: from the device folder)")
     args = parser.parse_args()
     only = [o for o in args.only.split(",") if o]
     if args.cmd == "dump-qqea":
         with open(args.out, "w") as f:
-            json.dump(dump_qqea(args.qqea, args.snapshot, only), f)
+            json.dump(dump_qqea(args.qqea, args.snapshot, only, args.device_dir), f)
         return
-    with open(args.reference) as f:
+    with open(args.reference or device_files(args.device_dir)[2]) as f:
         ref = json.load(f)
-    report, counts = compare(ref, dump_qsea(only))
+    report, counts = compare(ref, dump_qsea(only, args.device_dir))
     print(report)
     sys.exit(1 if counts["different"] or counts["error"] else 0)
 

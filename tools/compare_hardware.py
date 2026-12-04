@@ -1,31 +1,40 @@
-"""Check that qsea compiles to the same cluster instructions as qqea for the lab device.
+"""Check that qsea compiles to the same cluster instructions as qqea for a device with a hardware config.
 
-Builds every case of ``tools/compare_schedules.py`` with the lab device and hardware config,
+Builds every case of ``tools/compare_schedules.py`` with the device and its hardware config,
 compiles it to Qblox cluster instructions, and compares what each module and sequencer is
 told to do: LO frequencies and attenuations, NCO frequency, mixer and calibration settings,
 integration length, threshold and rotation, and the waveform and weight samples. The Q1ASM
 programs themselves are not compared (qblox-scheduler wraps them in its repetition loop).
 
+The device is the example device (``examples/device/``) by default, or the device folder given
+with ``--device-dir`` (a real device, kept outside this repository; its reference is
+``<folder>/reference/qqea-v0.2.0-lab-hardware.json``).
+
 The reference comes from qqea v0.2.0 in the ``qblox_env`` stack, built with the same device
-parameters (``configs/`` turned back into a quantify snapshot by ``tools/qqea_side.py``; a real
-dataset snapshot can be given with ``--snapshot`` instead). Make it with (Python 3.9, qblox_env pins,
-qqea checkout with the int32 Clifford hash, see ``tests/schedules/reference/README.md``)::
+parameters (the qsea device JSON turned back into a quantify snapshot by ``tools/qqea_side.py``;
+a real dataset snapshot can be given with ``--snapshot`` instead). Make it with (Python 3.9,
+qblox_env pins, qqea checkout with the int32 Clifford hash, see
+``tests/schedules/reference/README.md``)::
 
     python tools/compare_hardware.py dump-qqea --qqea <qqea checkout> \\
-        --out tests/schedules/reference/qqea-v0.2.0-lab-hardware.json
+        --out tests/schedules/reference/qqea-v0.2.0-example-hardware.json
 
 and compare in ``qbs_env``::
 
-    python tools/compare_hardware.py
+    python tools/compare_hardware.py [--device-dir <device folder>]
 
 Known differences, reported separately instead of failing:
 
 - qblox-scheduler leaves ``mixer_corr_phase_offset_degree``/``mixer_corr_gain_ratio`` unset
   (None) where quantify-scheduler wrote 0.0/1.0; with ``auto_sideband_cal`` on, the cluster
   calibrates them either way.
-- An NCO frequency beyond +-500 MHz (a case frequency too far from the lab LO) compiled in
+- An NCO frequency beyond +-500 MHz (a case frequency too far from the device's LO) compiled in
   quantify-scheduler and would only fail when uploaded; qblox-scheduler refuses it at
   compile time. Counted as the same.
+- Several ``Trace`` acquisitions in one schedule (``RO_raw_trace`` with more than one prepared
+  state): quantify-scheduler compiled them into bins of one acquisition channel, qblox-scheduler
+  refuses them (one trace per ``acq_label``; with one label each, the sequencer runs out of
+  acquisition memory, since the scope holds one trace). Counted as the same.
 """
 
 from __future__ import annotations
@@ -40,9 +49,19 @@ import traceback
 sys.dont_write_bytecode = True
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE = os.path.join(REPO, "tests", "schedules", "reference", "qqea-v0.2.0-lab-hardware.json")
-DEVICE = os.path.join(REPO, "configs", "quantum_device.json")
-HARDWARE = os.path.join(REPO, "configs", "hardware_config.json")
+REFERENCE = os.path.join(REPO, "tests", "schedules", "reference", "qqea-v0.2.0-example-hardware.json")
+LAB_REFERENCE = "qqea-v0.2.0-lab-hardware.json"  # in <device folder>/reference/
+EXAMPLE_DEVICE_DIR = os.path.join(REPO, "examples", "device")
+DEVICE = os.path.join(EXAMPLE_DEVICE_DIR, "quantum_device.json")
+HARDWARE = os.path.join(EXAMPLE_DEVICE_DIR, "hardware_config.json")
+
+
+def device_files(device_dir=None):
+    """(device JSON, hardware config JSON, reference) of a device folder, or of the example device."""
+    if device_dir is None:
+        return DEVICE, HARDWARE, REFERENCE
+    return (os.path.join(device_dir, "quantum_device.json"), os.path.join(device_dir, "hardware_config.json"),
+            os.path.join(device_dir, "reference", LAB_REFERENCE))
 
 MODULE_KEYS = ("lo0_freq", "lo1_freq", "out0_att", "out1_att", "in0_att", "in1_att",
                "out0_lo_freq_cal_type_default", "out1_lo_freq_cal_type_default")
@@ -50,6 +69,7 @@ SEQUENCER_KEYS = ("channel_name", "nco_en", "modulation_freq", "auto_sideband_ca
                   "integration_length_acq", "thresholded_acq_threshold", "thresholded_acq_rotation")
 MIXER_KEYS = ("mixer_corr_phase_offset_degree", "mixer_corr_gain_ratio")
 NCO_LIMIT = 500e6
+TRACE_LIMIT = "Only one trace acquisition is allowed for each acq_label"
 
 
 def _plain(value):
@@ -128,7 +148,7 @@ def _run(cases, build, only):
 def dump_qqea(qqea, only, snapshot=None, device=DEVICE, hardware=HARDWARE):
     """Reference side: qqea with quantify-scheduler (run in the qblox_env stack), set up by ``tools/qqea_side.py``.
 
-    The lab device comes from a dataset ``snapshot`` or, by default, from qsea's ``configs/`` turned back into one.
+    The device comes from a dataset ``snapshot`` or, by default, from the qsea device JSON turned back into one.
     """
     import importlib
     import tempfile
@@ -171,7 +191,7 @@ def dump_qqea(qqea, only, snapshot=None, device=DEVICE, hardware=HARDWARE):
 
 
 def dump_qsea(only, device=DEVICE, hardware=HARDWARE):
-    """qsea with qblox-scheduler, built from the converted lab configs."""
+    """qsea with qblox-scheduler, built from the qsea device JSON and hardware config."""
     import importlib
 
     from qblox_scheduler.backends import SerialCompiler
@@ -241,6 +261,10 @@ def compare(ref, new, limit=8):
                 report.append(f"same       {name} (NCO frequency beyond 500 MHz: compiled by qqea, refused by qsea)")
                 counts["same"] += 1
                 continue
+        if b["status"] == "ok" and n["status"] == "error" and TRACE_LIMIT in n["error"]:
+            report.append(f"same       {name} (several traces in one schedule: compiled by qqea, refused by qsea)")
+            counts["same"] += 1
+            continue
         if b["status"] == "error" or n["status"] == "error":
             if b["status"] == n["status"] == "error":
                 report.append(f"same       {name} (fails on both sides: {n['error'][:90]})")
@@ -273,15 +297,21 @@ def main():
     sub = parser.add_subparsers(dest="cmd")
     d = sub.add_parser("dump-qqea", help="write the reference from qqea (qblox_env stack)")
     d.add_argument("--qqea", required=True, help="qqea checkout")
-    d.add_argument("--snapshot", help="dataset snapshot.json with the lab device (default: --device and --hardware)")
+    d.add_argument("--snapshot", help="dataset snapshot.json with the device (default: the device JSON)")
     d.add_argument("--out", required=True)
+    d.add_argument("--device-dir", default=argparse.SUPPRESS, help="device folder (default: the example device)")
     d.add_argument("--only", default="")
     parser.add_argument("--only", default="", help="comma-separated substrings of case names")
-    parser.add_argument("--reference", default=REFERENCE)
-    parser.add_argument("--device", default=DEVICE)
-    parser.add_argument("--hardware", default=HARDWARE)
+    parser.add_argument("--device-dir", help="device folder (quantum_device.json, hardware_config.json, reference/); "
+                                             "default: the example device")
+    parser.add_argument("--reference", help="reference dump (default: from the device folder)")
+    parser.add_argument("--device", help="device JSON (default: from the device folder)")
+    parser.add_argument("--hardware", help="hardware config JSON (default: from the device folder)")
     args = parser.parse_args()
     only = [o for o in args.only.split(",") if o]
+    device, hardware, reference = device_files(args.device_dir)
+    args.device, args.hardware = args.device or device, args.hardware or hardware
+    args.reference = args.reference or reference
 
     if args.cmd == "dump-qqea":
         with open(args.out, "w") as f:

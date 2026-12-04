@@ -38,15 +38,16 @@ Run it from the repo root in ``qbs_env``::
     python tools/compare_schedules.py
     python tools/compare_schedules.py --only rabi,t1 --verbose
 
-``--device configs/quantum_device.json --reference tests/schedules/reference/qqea-v0.2.0-lab.json``
-compares the lab device against qqea built with the same parameters. A case that fails on both
-sides (e.g. a clock left at NaN) counts as the same.
+``--device <device folder>/quantum_device.json --reference <device folder>/reference/qqea-v0.2.0-lab.json``
+compares a real device (kept outside this repository, see ``qsea.device.device_dir``) against qqea
+built with the same parameters. A case that fails on both sides (e.g. a clock left at NaN) counts
+as the same.
 
 Make a reference in the ``qblox_env`` stack (Python 3.9, see the README) from a qqea checkout::
 
     python tools/compare_schedules.py --dump-qqea <qqea checkout> --out qqea-v0.2.0.json
-    python tools/compare_schedules.py --dump-qqea <qqea checkout> --device configs/quantum_device.json \\
-        --out qqea-v0.2.0-lab.json
+    python tools/compare_schedules.py --dump-qqea <qqea checkout> --device <device folder>/quantum_device.json \\
+        --out <device folder>/reference/qqea-v0.2.0-lab.json
 """
 
 from __future__ import annotations

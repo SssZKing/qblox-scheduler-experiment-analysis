@@ -122,14 +122,14 @@ class FakeSequencer:
 
 
 class FakeCluster:
-    """Cluster stand-in for active_reset.run_with_feedback: modules 2, 4, 7 with six logging sequencers each."""
+    """Cluster stand-in for active_reset.run_with_feedback: modules 1 to 20 with six logging sequencers each."""
 
     def __init__(self):
         import types
 
         self.log = []
         self.modules = []
-        for slot in (2, 4, 7):
+        for slot in range(1, 21):
             mod = types.SimpleNamespace(short_name=f"module{slot}", present=lambda: True)
             mod.sequencers = [FakeSequencer(self.log, f"module{slot}.seq{i}") for i in range(6)]
             self.modules.append(mod)

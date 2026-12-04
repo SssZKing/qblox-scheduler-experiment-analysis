@@ -1,6 +1,6 @@
 """Dry run on a qblox-instruments dummy cluster: schedules compile, run and save.
 
-Uses the lab configs in ``configs/`` and never touches the real cluster:
+Uses the device folder of ``QSEA_DEVICE_DIR``, else the example device, and never touches a real cluster:
 
     python -m pytest tests/experiments/test_experiments_dry_run.py
 """

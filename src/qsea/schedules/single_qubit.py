@@ -1570,6 +1570,12 @@ def RO_raw_trace(
     e2f_amp: float | None = None,
     e2f_duration: float | None = None,
 ) -> TimeableSchedule:
+    """Raw readout traces of ``qubit`` after preparing each of ``prepared_states``.
+
+    With qblox-scheduler, compile it for one prepared state at a time: one schedule can hold one ``Trace`` per
+    ``acq_label`` (the cluster's scope holds one trace), so ``prepared_states`` of more than one state does not compile
+    (quantify-scheduler compiled it into acquisition bins of one channel).
+    """
     prepared_states = list(prepared_states)
     e2f_amp, e2f_duration = _e2f_pulse(qubit, e2f_amp, e2f_duration, needed=2 in prepared_states)
 

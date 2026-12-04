@@ -9,7 +9,7 @@ instance, so the notebook only needs to construct the object once::
     from qsea.experiments.agent import make_agent
     from qsea.experiments.calibration_nodes import CalibrationNodes
 
-    agent = make_agent()                      # configs/ + QBLOX_CLUSTER_IP
+    agent = make_agent()                      # QSEA_DEVICE_DIR + QBLOX_CLUSTER_IP
     meas_ctrl = MeasurementControl("meas_ctrl")
     nodes = CalibrationNodes(agent, meas_ctrl, ACQ_DELAY)
     qubit1 = agent.quantum_device.get_element("qubit1")

@@ -7,12 +7,12 @@ it up like qsea's tool:
 - every case starts from the default run-time knobs (``qqea.schedules.settings.reset()``, v0.2.0);
 - ``qubit1`` and ``qubit2`` get an e-f pulse (``rxy12``) with ``EF_PARAMS``: qqea 4de2850's
   module defaults ``E2F_G_AMP``/``E2F_DURATION``, which v0.2.0 replaced by the element's ``rxy12``;
-- the TWPA compile pass is installed (``install_twpa_measure``, v0.2.0), as the lab does;
+- the TWPA compile pass is installed (``install_twpa_measure``, v0.2.0), as ``make_agent`` does;
 - the fake instrument coordinator gets ``stop()`` (v0.2.0's runners call it) and returns
   ``acq`` from ``retrieve_acquisition`` when a case sets one;
 - the cases added for v0.2.0 (``compare_schedules.v020_cases``) are appended.
 
-A lab device is given as qsea's ``configs/quantum_device.json`` (and ``hardware_config.json``):
+A device is given as a qsea device JSON (``quantum_device.json``, and ``hardware_config.json``):
 :func:`snapshot_from_configs` turns it back into the dataset-snapshot form qqea's tool reads
 (``measure.acq_label`` -> ``acq_channel``, ``rxy.beta`` -> ``motzoi``, the reverse of
 ``qsea.device.quantum_device_from_snapshot``), so the instruments' snapshot is not needed.

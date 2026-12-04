@@ -29,7 +29,7 @@ from qsea.experiments.simulated_data import (
 
 def dummy_agent(device=None, hardware_config=None, **kwargs):
     """A ``HardwareAgent`` on a qblox-instruments dummy cluster with the modules of the
-    hardware config (defaults: the lab configs). See :func:`qsea.experiments.agent.make_agent`."""
+    hardware config (defaults: the device folder ``QSEA_DEVICE_DIR``, else the example device). See :func:`qsea.experiments.agent.make_agent`."""
     from qsea.experiments.agent import make_agent
 
     return make_agent(device, hardware_config, dummy=True, **kwargs)

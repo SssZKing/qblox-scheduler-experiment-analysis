@@ -5,8 +5,13 @@ and edge classes registered first (``BasicTransmonElement`` from qblox-applicati
 qsea's ``CompositeiSWAPEdge``); :func:`load_quantum_device` takes care of that::
 
     from qsea.device import load_quantum_device, load_hardware_config
-    device = load_quantum_device("configs/quantum_device.json")
-    hardware_cfg = load_hardware_config("configs/hardware_config.json")
+    device = load_quantum_device(device_dir() / "quantum_device.json")
+    hardware_cfg = load_hardware_config(device_dir() / "hardware_config.json")
+
+This repository holds no device data. A device lives in a folder of its own (``quantum_device.json`` and
+``hardware_config.json``) outside the repository; :func:`device_dir` reads its path from the ``QSEA_DEVICE_DIR``
+environment variable. ``examples/device/`` holds an example device with made-up values
+(:data:`EXAMPLE_DEVICE_DIR`, written by ``tools/make_example_device.py``) for dry runs and tests.
 
 To carry a qqea (quantify-scheduler) device over, convert the snapshot of a dataset::
 
@@ -32,11 +37,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import warnings
 from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "DEVICE_DIR_ENV_VAR",
+    "EXAMPLE_DEVICE_DIR",
+    "device_dir",
     "DRAG_NR_SIGMA",
     "drag_beta_from_motzoi",
     "register_device_types",
@@ -48,6 +57,9 @@ __all__ = [
     "quantum_device_from_snapshot",
     "hardware_config_from_snapshot",
 ]
+
+DEVICE_DIR_ENV_VAR = "QSEA_DEVICE_DIR"
+EXAMPLE_DEVICE_DIR = Path(__file__).resolve().parents[2] / "examples" / "device"
 
 # quantify-scheduler and qblox-scheduler both cut the DRAG Gaussian at 4 sigma on each side
 DRAG_NR_SIGMA = 4
@@ -62,6 +74,13 @@ _DROPPED = {("measure", "acq_weights_sampling_rate"), ("rxy", "reference_magnitu
 def drag_beta_from_motzoi(motzoi: float, duration: float, nr_sigma: float = DRAG_NR_SIGMA) -> float:
     """qblox-scheduler ``rxy.beta`` (seconds) for a quantify-scheduler ``rxy.motzoi``."""
     return motzoi * duration / (2 * nr_sigma)
+
+
+def device_dir() -> Path | None:
+    """The device folder named by ``QSEA_DEVICE_DIR`` (None if unset), with ``quantum_device.json`` and
+    ``hardware_config.json``."""
+    value = os.environ.get(DEVICE_DIR_ENV_VAR)
+    return Path(value).expanduser() if value else None
 
 
 def register_device_types() -> None:

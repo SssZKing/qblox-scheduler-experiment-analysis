@@ -1,7 +1,7 @@
-"""qsea.device: converting a qqea snapshot, and loading the lab configs."""
+"""qsea.device: converting a qqea snapshot, and loading the device folders (the example device, and the one of
+``QSEA_DEVICE_DIR`` if set)."""
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,7 +9,9 @@ from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfi
 from qblox_scheduler.waveforms import drag
 
 from qsea.device import (
+    EXAMPLE_DEVICE_DIR,
     convert_hardware_config,
+    device_dir,
     drag_beta_from_motzoi,
     load_hardware_config,
     load_quantum_device,
@@ -18,7 +20,9 @@ from qsea.device import (
 )
 from qsea.schedules.edges import CompositeiSWAPEdge
 
-CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+DEVICE_DIRS = [pytest.param(EXAMPLE_DEVICE_DIR, id="example"),
+               pytest.param(device_dir(), id="QSEA_DEVICE_DIR",
+                            marks=pytest.mark.skipif(device_dir() is None, reason="QSEA_DEVICE_DIR not set"))]
 
 
 def _params(**values):
@@ -106,10 +110,11 @@ def test_hardware_config_conversion():
     assert config["config_type"] == "QbloxHardwareCompilationConfig"
 
 
-def test_lab_configs_load(tmp_path):
-    device = load_quantum_device(CONFIGS / "quantum_device.json")
+@pytest.mark.parametrize("folder", DEVICE_DIRS)
+def test_device_folder_loads(folder, tmp_path):
+    device = load_quantum_device(folder / "quantum_device.json")
     assert set(device.elements) == {"qubit1", "qubit2", "snail"}
     assert isinstance(device.get_edge("qubit1_qubit2"), CompositeiSWAPEdge)
     save_quantum_device(device, tmp_path / "device.json")
     assert load_quantum_device(tmp_path / "device.json").to_json() == device.to_json()
-    QbloxHardwareCompilationConfig.model_validate(load_hardware_config(CONFIGS / "hardware_config.json"))
+    QbloxHardwareCompilationConfig.model_validate(load_hardware_config(folder / "hardware_config.json"))

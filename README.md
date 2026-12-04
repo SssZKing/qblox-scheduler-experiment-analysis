@@ -21,7 +21,7 @@ src/qsea/
     fitting/        analysis: fitting and plotting (unchanged from qqea apart from the package name)
     tomography/     analysis: state/process tomography, GST datasets (unchanged from qqea)
     experiments/
-        agent.py        make_agent(): the HardwareAgent for configs/, plus device snapshots
+        agent.py        make_agent(): the HardwareAgent for the device folder, plus device snapshots
         gettable.py     ScheduleGettable on the HardwareAgent, for quantify-core MeasurementControl
         calibration_nodes.py, nodes/   the calibration nodes, as in qqea
         runners.py      readout/DRAG optimisation runners (raw data); run_and_save()
@@ -31,7 +31,7 @@ src/qsea/
         saving.py       save a raw acquisition dataset as a quantify experiment folder
     compat/         rb_utils: the lab utils.py knobs for older scripts
     device.py       load/save the QuantumDevice and hardware config; convert a qqea snapshot
-configs/            the lab QuantumDevice and hardware config (see configs/README.md)
+examples/device/    an example QuantumDevice and hardware config, made-up values (tools/make_example_device.py)
 ```
 
 qsea follows qqea v0.2.0. The schedule builders keep their qqea names and arguments and compile
@@ -53,16 +53,21 @@ to the same schedules (`tools/compare_schedules.py`, run by the tests). Differen
   `quantum_device=agent.quantum_device`, `cluster=agent.get_clusters()["cluster0"]`, and give the
   runs `instrument_coordinator=agent.instrument_coordinator`.
 
-The lab device is in `configs/`:
+This repository holds no device data. A device is a folder of its own, outside the repository, with
+`quantum_device.json` and `hardware_config.json` (convert a qqea dataset snapshot with
+`qsea.device.quantum_device_from_snapshot` / `hardware_config_from_snapshot`). Point
+`QSEA_DEVICE_DIR` at it:
 
 ```python
-from qsea.device import load_quantum_device, load_hardware_config
-device = load_quantum_device("configs/quantum_device.json")
-hardware_cfg = load_hardware_config("configs/hardware_config.json")
+from qsea.device import device_dir, load_quantum_device, load_hardware_config
+device = load_quantum_device(device_dir() / "quantum_device.json")
+hardware_cfg = load_hardware_config(device_dir() / "hardware_config.json")
 ```
 
-With it, qsea compiles to the same cluster instructions as qqea did with the original snapshot
-(`tools/compare_hardware.py`, run by the tests).
+`examples/device/` holds an example device with made-up values; dry runs and the tests use it
+when `QSEA_DEVICE_DIR` is not set. With the example device (and with a real one when its folder
+holds the references, see `tests/schedules/reference/README.md`), qsea compiles to the same
+cluster instructions as qqea (`tools/compare_hardware.py`, run by the tests).
 
 ### Running experiments
 
@@ -74,7 +79,7 @@ from quantify_core.measurement import MeasurementControl
 from qsea.experiments import CalibrationNodes, make_agent, set_datadir_from_env
 
 set_datadir_from_env()                  # QBLOX_DATADIR, for quantify-core and qblox-scheduler
-agent = make_agent()                    # configs/; cluster address from QBLOX_CLUSTER_IP
+agent = make_agent()                    # QSEA_DEVICE_DIR; cluster address from QBLOX_CLUSTER_IP
 meas_ctrl = MeasurementControl("meas_ctrl")
 nodes = CalibrationNodes(agent, meas_ctrl, ACQ_DELAY)   # ACQ_DELAY as in the qqea notebooks
 
@@ -84,7 +89,7 @@ ok, f01 = nodes.ramsey_chevron_calibration(qubit1)
 
 The cluster's address is never stored in the repo: pass `make_agent(cluster_ip=...)` or set
 `QBLOX_CLUSTER_IP`. `make_agent(dummy=True)` (or `qsea.experiments.dry_run.dummy_agent()`)
-uses a qblox-instruments dummy cluster instead.
+uses a qblox-instruments dummy cluster instead (and the example device if `QSEA_DEVICE_DIR` is not set).
 
 Sweeps still go through quantify-core's `MeasurementControl`, now with qsea's
 `ScheduleGettable` (same arguments as quantify-scheduler's, with the agent first), so datasets
@@ -97,7 +102,7 @@ For a one-off schedule, `run_and_save(agent, schedule, name)` runs it and saves
 Differences from qqea in the nodes: `drag_calibration` writes `rxy.beta` (it still takes
 `motzoi_list`, converted to beta), and the runners take the agent
 (`DRAG_calibration_sched(qubit, beta_list, agent)`). The node results, device updates and
-datasets match qqea's on the lab device (`tools/compare_nodes.py`, run by the tests).
+datasets match qqea's (`tools/compare_nodes.py`, run by the tests).
 Hardware sweeps (`Schedule.loop`) are a later step.
 
 Analysis still uses `quantify-core` 0.9.1 (`quantify_core.analysis`, `quantify_core.data.handling`).
@@ -126,9 +131,9 @@ part of the tests):
 
 ```
 python tools/compare_schedules.py
-python tools/compare_schedules.py --device configs/quantum_device.json --reference tests/schedules/reference/qqea-v0.2.0-lab.json
-python tools/compare_hardware.py
+python tools/compare_hardware.py                   # example device
 python tools/compare_nodes.py
+python tools/compare_hardware.py --device-dir "$QSEA_DEVICE_DIR"   # a real device and its references
 ```
 
 ## License
