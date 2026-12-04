@@ -3,7 +3,7 @@
 Source: [qblox-quantify-experiment-analysis](https://github.com/SssZKing/qblox-quantify-experiment-analysis) (`qqea`, 17.5k lines).
 Target: this repo, running in a new standalone env `qbs_env`. The lab PC `qblox_env` stays as it is.
 
-Status: phases 1 to 4 done. `qsea` has `fitting/`, `tomography/`, `schedules/`, the lab device in `configs/`, and the calibration nodes and runners on `HardwareAgent` (`experiments/`). With the lab device, every buildable case compiles to the same cluster instructions as qqea (65 compared; 3 are skipped because they need data from a previous run), and all 19 calibration nodes give the same result, device updates and datasets as qqea on a dummy cluster with simulated data. Tests pass on the `qbs_env` pins. Everything marked *verified* below was run on 2026-10-20/21 (Linux, Python 3.12, and Python 3.9 for the `qblox_env` read check).
+Status: phases 1 to 4 done, and qsea now tracks **qqea v0.2.0** (section 7). `qsea` has `fitting/`, `tomography/`, `schedules/`, the lab device in `configs/`, and the calibration nodes and runners on `HardwareAgent` (`experiments/`). Against qqea v0.2.0 with quantify-scheduler: all 83 schedule cases give the same timing tables on the mock and on the lab device, every buildable case compiles to the same cluster instructions with the lab device (80 compared; 3 are skipped because they compile nothing), and all 19 calibration nodes give the same result, device updates and datasets on a dummy cluster with simulated data. Tests pass on the `qbs_env` pins. Section 8 lists what the lab side (device bridge, notebook, configs) has to change. Everything marked *verified* in sections 1 to 6 was run when phases 1 to 4 were done (Linux, Python 3.12, and Python 3.9 for the `qblox_env` read check).
 
 ## 1. Decisions
 
@@ -120,3 +120,59 @@ Still open:
 - **qblox-applications**: not on PyPI, no tags yet. It is pinned to a commit; switch to a PyPI release once one exists.
 - **Firmware upgrade timing**: who does it, and when the reference data from `qblox_env` gets taken.
 - **Python 3.12 on the lab PC**: confirm conda can install it there (any Python ≥ 3.11 works with these pins).
+
+## 7. qqea v0.2.0
+
+qqea v0.2.0 (commit `92d198f`) added run-time knobs (`schedules/settings.py`), active reset (`active_reset.py`, `active_reset_blocks.py`), DG645-gated pump trains, iSWAP context phases, tomography designs (`tomo_design.py`), the e-f pulse on the element (`elements.py`), the TWPA marker as a compile pass (`twpa.py`), the `compat.rb_utils` module, and the GST/QPT/QST analysis subpackages. All of it is ported to qsea; the port was a three-way merge of qqea 4de2850..v0.2.0 (both run through `qblox-scheduler migrate-scripts` and the phase 2 rewrites) into qsea.
+
+### What breaks, and the replacement
+
+| qqea v0.2.0 (quantify-scheduler 0.23) | qblox-scheduler 1.0.1 / qsea |
+| --- | --- |
+| `schedules/*` builders: `Schedule`, element getters `q.rxy.amp180()`, `acq_index=`, `bin_mode=`, `acq_channel`, `G_amp`/`amp`/`D_amp`, `SSBIntegrationComplex`, `ThresholdedAcquisition` | as in section 4: `TimeableSchedule`, attributes, `coords={"acq_index": i}`, `average_segment_repetitions`, `acq_label`, `amplitude`/`beta`, `IQIntegration`, `ThresholdedIQIntegration`. Clifford gates through `gates.add_clifford` (no sub-schedules). The builders keep their names and arguments |
+| `schedules/elements.py`: `rxy12` added as a qcodes submodule to any `BasicTransmonElement` (`add_rxy12(q, amp180=..., motzoi=...)`) | pydantic elements have fixed fields: `TransmonElementEF` (element type `"TransmonElementEF"`, a `BasicTransmonElement` with `rxy12`). `add_rxy12(name, quantum_device=qd, ...)` replaces a plain element of the device by an equal `TransmonElementEF`; `motzoi` is still accepted and converted to `beta`. `element_rxy12("qubit1")` finds the element by name, as qqea did through qcodes. `qsea.device.quantum_device_from_snapshot` converts a v0.2.0 snapshot with `rxy12` |
+| `schedules/twpa.py`: `install_twpa_measure(qd)` replaces `qd.generate_device_config` (a qcodes attribute) to add the `add_twpa_markers` pass | same pass (`SimpleNodeConfig`), installed on the pydantic `QuantumDevice` with `object.__setattr__` (not saved in the device JSON, kept by `deepcopy`); `make_agent()` installs it by default (`twpa_markers=False` to leave it out). The marker timing equals the hand-written markers of earlier versions (test) |
+| `active_reset.py`, "quantify" engine: `ConditionalOperation` from `quantify_scheduler.operations.control_flow_library` | `qblox_scheduler.operations.control_flow_library.ConditionalOperation`. Its body is the X plus a 4 ns idle with `hardware_buffer_time=0` (same length and placement as before): with a bare X, qblox-scheduler 1.0.1 fails to compile to the cluster when an `Rz` is the last operation on that sequencer before the conditional, which is the case in every GST/tomography block after an iSWAP circuit. The interleaved layout (one open conditional acquisition at a time) is kept |
+| `active_reset.py`, "q1asm" engine: `InlineQ1ASM` from `quantify_scheduler.operations.inline_q1asm`, templates read from quantify's compiled Q1ASM, `run_with_feedback` reads the hardware config dict | `qblox_scheduler.operations.hardware_operations.inline_q1asm.InlineQ1ASM`. The readout template is read from qblox-scheduler's program (it writes the acquisition delay as `upd_param <delay>` where quantify wrote `upd_param 4` + `wait`). `run_with_feedback` reads the `QbloxHardwareCompilationConfig` object (connectivity is an undirected graph). The trigger-network parameters (`thresholded_acq_trigger_*`, `trigger<N>_count_threshold`, `trigger<N>_threshold_invert`) are the same in qblox-instruments 1.4.1 |
+| `active_reset_blocks.py`: template cache keyed on `rxy.motzoi` | keyed on `rxy.beta` |
+| Runners and builders that run (`tomography_schedule`, `process_tomography_schedule`, `GST_schedule`, `run_schedule_direct`, `run_with_feedback`) take an `InstrumentCoordinator` and call `stop()`/`prepare()`/... | unchanged: qblox-scheduler's `InstrumentCoordinator` has the same methods. With a `HardwareAgent`, pass `agent.instrument_coordinator` (and `agent.get_clusters()["cluster0"]` as the cluster) |
+| Calibration nodes, `ScheduleGettable`, readout/DRAG runners | as in phase 4: `CalibrationNodes(agent, meas_ctrl, ACQ_DELAY)`, `qsea.experiments.gettable.ScheduleGettable(agent, ...)`, runners take the agent |
+| Hardware config | `config_type` becomes the bare class name (`qblox-scheduler migrate-configs`, or `qsea.device.load_hardware_config`); the rest is unchanged |
+| `compat/rb_utils.py` | ported; its `Schedule` is `TimeableSchedule` |
+| `experiments/dg645.py`, `hp83732b.py` | qcodes drivers, unchanged |
+
+Minimum versions are those of section 2: Python ≥ 3.10 (3.12 used), qblox-scheduler 1.0.1, qblox-applications at `771b6c4`, qblox-instruments 1.4.1 with cluster firmware ≥ 0.17, qcodes ≤ 0.56, xarray ≤ 2025.8.0, quantify-core 0.9.1, numpy 2.x, pygsti 0.10.2.
+
+### How it was checked
+
+The comparison tools take their reference from qqea v0.2.0 itself, in the Linux copy of `qblox_env` (`tools/qqea_side.py`; `tests/schedules/reference/README.md`). Both sides get the same device, the same e-f pulse and the TWPA pass. The lab device is given to qqea as `configs/` turned back into a snapshot; with that, qqea 4de2850 reproduces the earlier references made from the lab snapshot itself exactly, so the raw snapshot is not needed.
+
+| Check | Result |
+| --- | --- |
+| Timing tables, mock device (`tools/compare_schedules.py`): qqea's 68 cases and 15 for v0.2.0 (knobs, DG645 trains, context phases, active reset in GST/tomography/QPT, tomography designs, DG645 and active-reset test builders) | 83 / 83 same |
+| Timing tables, lab device | 83 / 83 same (8 fail on both sides: `f12` is NaN) |
+| Cluster instructions, lab device (`tools/compare_hardware.py`) | 80 same, 3 skipped (pre-build helpers) |
+| Calibration nodes (`tools/compare_nodes.py`) | 19 / 19 same |
+| q1asm active-reset engine (GST with active reset, offline with a fake coordinator and cluster) | same conditional blocks, inline waveforms, trigger-network settings and scratch acquisitions as qqea; inline readouts equivalent in timing |
+| v0.2.0's own tests (DG645, rxy12, settings/compat, tomography design, block correlation, GST/QPT/QST analysis), ported | pass; the two numerical QPT tests that depend on the numpy/scipy build are marked `xfail` (they also fail in qqea on Linux) |
+
+### Where it is not exactly equivalent
+
+- Q1ASM programs are not identical (not compared): qblox-scheduler wraps every schedule in its repetition loop (a `ResetClockPhase` of every clock and 4 ns at the start of each shot), merges consecutive waits (including the trailing wait of an inline block), and allocates sequencers only to port-clocks that are used, so a qubit's readout can sit on another sequencer index than in quantify. `run_with_feedback` finds the sequencers from the compiled program, so the trigger settings follow.
+- The conditional X of the "quantify" engine carries its 4 ns buffer as an idle inside its body (above); same timing, one extra row in the timing table.
+- Mixer corrections left unset instead of 0/1, and NCO frequencies beyond ±500 MHz refused at compile time (section 5, phase 3).
+- In a tomography design that reproduces the legacy Clifford set, the iSWAP corrections equal the legacy ones to ~1e-10 deg instead of bit for bit (the legacy blocks go through `add_layers`' anchors, which sums the times in another order).
+- Not run on hardware: the active-reset engines and the DG645 path are checked offline only (compilation, programs, cluster settings).
+- Kept as in v0.2.0: `pump_t1_and_t2_sched(case=2)` raises `NameError`, and two-qubit RB with two or fewer lengths fails.
+
+## 8. Lab side: what has to change
+
+For the device bridge (`qqea_bridge.py`), the notebook and the configs when moving from qqea v0.2.0 to qsea:
+
+1. **Environment and firmware.** Install `qbs_env` (`environment.yml`; `qblox_env` stays). qblox-instruments 1.4.1 needs cluster firmware ≥ 0.17, which ends hardware use of `qblox_env` (section 3).
+2. **Device.** Convert the current device once: `qsea.device.quantum_device_from_snapshot(snapshot)` and `hardware_config_from_snapshot(snapshot)`, saved with `save_quantum_device` / `save_hardware_config`. It turns `rxy.motzoi` (and `rxy12.motzoi`) into `beta`, `acq_channel` into `acq_label`, elements with `rxy12` into `TransmonElementEF`, and the hardware config's `config_type`. Load with `load_quantum_device` / `load_hardware_config`.
+3. **Instruments.** Replace the cluster / `InstrumentCoordinator` / `ClusterComponent` setup with `agent = make_agent(cluster_ip=...)` (or `QBLOX_CLUSTER_IP`; `dummy=True` for a dry run). Use `agent.quantum_device`, `agent.instrument_coordinator` and `agent.get_clusters()["cluster0"]` where the bridge passed the device, the coordinator or the cluster. The DG645 and HP83732B drivers are unchanged.
+4. **TWPA pass.** `make_agent` installs it; remove the bridge's own `install_twpa_measure` call (calling it again is harmless).
+5. **Knobs.** `from qsea.schedules import settings` (or `import qsea.compat.rb_utils as _gu` for scripts written against the lab `utils.py`). For the q1asm engine: `ACTIVE_RESET["quantum_device"] = agent.quantum_device`, `ACTIVE_RESET["cluster"] = agent.get_clusters()["cluster0"]`, and the runs get `instrument_coordinator=agent.instrument_coordinator`.
+6. **Notebook code.** Element parameters are attributes (`q.rxy.amp180 = 0.5`, not `q.rxy.amp180(0.5)`); `rxy.beta` replaces `rxy.motzoi` (`drag_calibration` still takes `motzoi_list` and writes `beta`); e-f amplitudes are `add_rxy12(name, quantum_device=agent.quantum_device, amp180=..., duration=...)`; `CalibrationNodes(agent, meas_ctrl, ACQ_DELAY)`; `ScheduleGettable(agent, ...)` from `qsea.experiments.gettable`; `qblox_scheduler.schedules.schedule.TimeableSchedule` for hand-built schedules. The builders keep their names and accept the old `acq_protocol`/`bin_mode`/`acq_index` values.
+7. **Data.** Datasets keep quantify's layout and TUID folders and the snapshot keeps qqea's per-element layout, so analyses and old notebooks read them; `qblox_env` can analyse new data.
