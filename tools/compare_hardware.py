@@ -6,12 +6,13 @@ told to do: LO frequencies and attenuations, NCO frequency, mixer and calibratio
 integration length, threshold and rotation, and the waveform and weight samples. The Q1ASM
 programs themselves are not compared (qblox-scheduler wraps them in its repetition loop).
 
-The reference comes from qqea in the ``qblox_env`` stack. Make it with (Python 3.9,
-qblox_env pins, qqea checkout with the int32 Clifford hash, see
-``tests/schedules/reference/README.md``)::
+The reference comes from qqea v0.2.0 in the ``qblox_env`` stack, built with the same device
+parameters (``configs/`` turned back into a quantify snapshot by ``tools/qqea_side.py``; a real
+dataset snapshot can be given with ``--snapshot`` instead). Make it with (Python 3.9, qblox_env pins,
+qqea checkout with the int32 Clifford hash, see ``tests/schedules/reference/README.md``)::
 
-    python tools/compare_hardware.py dump-qqea --qqea <qqea checkout> --snapshot <snapshot.json> \\
-        --out tests/schedules/reference/qqea-4de2850-lab-hardware.json
+    python tools/compare_hardware.py dump-qqea --qqea <qqea checkout> \\
+        --out tests/schedules/reference/qqea-v0.2.0-lab-hardware.json
 
 and compare in ``qbs_env``::
 
@@ -39,7 +40,7 @@ import traceback
 sys.dont_write_bytecode = True
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE = os.path.join(REPO, "tests", "schedules", "reference", "qqea-4de2850-lab-hardware.json")
+REFERENCE = os.path.join(REPO, "tests", "schedules", "reference", "qqea-v0.2.0-lab-hardware.json")
 DEVICE = os.path.join(REPO, "configs", "quantum_device.json")
 HARDWARE = os.path.join(REPO, "configs", "hardware_config.json")
 
@@ -124,15 +125,24 @@ def _run(cases, build, only):
     return results
 
 
-def dump_qqea(qqea, snapshot, only):
-    """Reference side: qqea with quantify-scheduler (run in the qblox_env stack)."""
-    sys.path.insert(0, os.path.join(qqea, "src"))
+def dump_qqea(qqea, only, snapshot=None, device=DEVICE, hardware=HARDWARE):
+    """Reference side: qqea with quantify-scheduler (run in the qblox_env stack), set up by ``tools/qqea_side.py``.
+
+    The lab device comes from a dataset ``snapshot`` or, by default, from qsea's ``configs/`` turned back into one.
+    """
     import importlib
+    import tempfile
 
     from quantify_scheduler.backends import SerialCompiler
     from quantify_scheduler.schedules.schedule import ScheduleBase
 
-    tool = _load_tool(os.path.join(qqea, "tools", "compare_schedules.py"), "qqea_compare")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import qqea_side
+
+    tool = qqea_side.load_qqea_tool(qqea)
+    tmp = tempfile.TemporaryDirectory()
+    if snapshot is None:
+        snapshot = qqea_side.write_snapshot(device, hardware, os.path.join(tmp.name, "snapshot.json"))
     with open(snapshot) as f:
         hardware_config = json.load(f)["instruments"]["quantum_device"]["parameters"]["hardware_config"]["value"]
 
@@ -154,7 +164,10 @@ def dump_qqea(qqea, snapshot, only):
         return compiled
 
     cases = [(*c, None) for c in tool.cases()]
-    return _run(cases, build, only)
+    try:
+        return _run(cases, build, only)
+    finally:
+        tmp.cleanup()
 
 
 def dump_qsea(only, device=DEVICE, hardware=HARDWARE):
@@ -164,18 +177,18 @@ def dump_qsea(only, device=DEVICE, hardware=HARDWARE):
     from qblox_scheduler.backends import SerialCompiler
     from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
-    from qsea.device import load_hardware_config, load_quantum_device
+    from qsea.device import load_hardware_config
 
     tool = _load_tool(os.path.join(REPO, "tools", "compare_schedules.py"), "qsea_compare")
     hardware_config = load_hardware_config(hardware)
     def build(module, func, make_kwargs, _):
         if func in [c[2] for c in tool.cases() if c[0] in tool.PENDING]:
             return None
-        qd = load_quantum_device(device)
+        qd, q1, q2 = tool.build_device(device)
         qd.hardware_config = hardware_config
         mod = importlib.import_module(f"qsea.schedules.{module}")
         log = []
-        env = {"qd": qd, "q1": qd.get_element("qubit1"), "q2": qd.get_element("qubit2"),
+        env = {"qd": qd, "q1": q1, "q2": q2,
                "ic": tool.FakeCoordinator(), "mod": mod,
                "pump": tool.FakeSource("TWPA_pump", log), "snail": tool.FakeSource("snail_drive", log)}
         env["agent"] = tool.FakeAgent(qd, env["ic"])
@@ -260,7 +273,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd")
     d = sub.add_parser("dump-qqea", help="write the reference from qqea (qblox_env stack)")
     d.add_argument("--qqea", required=True, help="qqea checkout")
-    d.add_argument("--snapshot", required=True, help="dataset snapshot.json with the lab device")
+    d.add_argument("--snapshot", help="dataset snapshot.json with the lab device (default: --device and --hardware)")
     d.add_argument("--out", required=True)
     d.add_argument("--only", default="")
     parser.add_argument("--only", default="", help="comma-separated substrings of case names")
@@ -272,7 +285,7 @@ def main():
 
     if args.cmd == "dump-qqea":
         with open(args.out, "w") as f:
-            json.dump(dump_qqea(args.qqea, args.snapshot, only), f)
+            json.dump(dump_qqea(args.qqea, only, args.snapshot, args.device, args.hardware), f)
         return
 
     with open(args.reference) as f:

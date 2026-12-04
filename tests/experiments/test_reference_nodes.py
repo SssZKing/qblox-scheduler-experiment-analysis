@@ -1,7 +1,7 @@
 """The calibration nodes against qqea's, node by node.
 
 Runs ``tools/compare_nodes.py`` for each node against
-``tests/experiments/reference/qqea-4de2850-lab-nodes.json``: the node runs on a dummy cluster
+``tests/experiments/reference/qqea-v0.2.0-lab-nodes.json``: the node runs on a dummy cluster
 with the lab device and simulated data, and its result, the device parameters it wrote and
 the datasets it saved must match qqea's. The whole set takes about a minute.
 

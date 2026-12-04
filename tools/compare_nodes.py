@@ -13,8 +13,8 @@ dataset attributes).
 The reference comes from qqea (Python 3.9, qblox_env pins, see
 ``tests/schedules/reference/README.md``)::
 
-    python tools/compare_nodes.py dump-qqea --qqea <qqea checkout> --snapshot <snapshot.json> \\
-        --out tests/experiments/reference/qqea-4de2850-lab-nodes.json
+    python tools/compare_nodes.py dump-qqea --qqea <qqea checkout> \\
+        --out tests/experiments/reference/qqea-v0.2.0-lab-nodes.json
 
 and is compared in ``qbs_env``::
 
@@ -39,7 +39,7 @@ import numpy as np
 sys.dont_write_bytecode = True
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE = os.path.join(REPO, "tests", "experiments", "reference", "qqea-4de2850-lab-nodes.json")
+REFERENCE = os.path.join(REPO, "tests", "experiments", "reference", "qqea-v0.2.0-lab-nodes.json")
 ACQ_DELAY = 216e-9
 DRAG_MOTZOI = np.linspace(-0.1, 0.1, 9)
 
@@ -284,7 +284,16 @@ def _load_tool(path, name):
 # qqea side (quantify-scheduler stack)
 # --------------------------------------------------------------------------
 def dump_qqea(qqea, snapshot, only):
+    """Reference side, set up by ``tools/qqea_side.py``; the lab device is ``snapshot`` or, if None, ``configs/``."""
     sys.path.insert(0, os.path.join(qqea, "src"))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import qqea_side
+
+    tmp = tempfile.mkdtemp(prefix="qqea_nodes_snapshot_")
+    if snapshot is None:
+        snapshot = qqea_side.write_snapshot(os.path.join(REPO, "configs", "quantum_device.json"),
+                                            os.path.join(REPO, "configs", "hardware_config.json"),
+                                            os.path.join(tmp, "snapshot.json"))
     import quantify_scheduler.gettables as qs_gettables
     from qcodes.instrument import Instrument
     from quantify_core.data import handling as dh
@@ -296,7 +305,7 @@ def dump_qqea(qqea, snapshot, only):
     from qqea.experiments import dry_run
     from qqea.experiments.calibration_nodes import CalibrationNodes
 
-    tool = _load_tool(os.path.join(qqea, "tools", "compare_schedules.py"), "qqea_compare")
+    tool = qqea_side.load_qqea_tool(qqea)
     with open(snapshot) as f:
         hardware_cfg = json.load(f)["instruments"]["quantum_device"]["parameters"]["hardware_config"]["value"]
 
@@ -503,7 +512,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd")
     d = sub.add_parser("dump-qqea", help="write the reference from qqea (qblox_env stack)")
     d.add_argument("--qqea", required=True)
-    d.add_argument("--snapshot", required=True)
+    d.add_argument("--snapshot", help="dataset snapshot.json with the lab device (default: configs/)")
     d.add_argument("--out", required=True)
     d.add_argument("--only", default="")
     parser.add_argument("--only", default="")

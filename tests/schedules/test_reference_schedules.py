@@ -2,8 +2,8 @@
 
 Runs ``tools/compare_schedules.py`` case by case against the references in
 ``tests/schedules/reference/`` (see its README): once with the mock device, once with the
-lab device (``configs/quantum_device.json``) against qqea built from the snapshot it was
-converted from. ``tools/compare_hardware.py`` then compares the cluster instructions.
+lab device (``configs/quantum_device.json``) against qqea built with the same parameters.
+``tools/compare_hardware.py`` then compares the cluster instructions.
 """
 
 import importlib.util
@@ -20,7 +20,7 @@ _spec.loader.exec_module(compare_schedules)
 with open(compare_schedules.REFERENCE) as f:
     REFERENCE = json.load(f)
 _REF_DIR = Path(compare_schedules.REFERENCE).parent
-with open(_REF_DIR / "qqea-4de2850-lab.json") as f:
+with open(_REF_DIR / "qqea-v0.2.0-lab.json") as f:
     LAB_REFERENCE = json.load(f)
 LAB_DEVICE = str(Path(compare_schedules.REPO) / "configs" / "quantum_device.json")
 

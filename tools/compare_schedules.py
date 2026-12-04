@@ -1,10 +1,13 @@
 """Check that every ported ``qsea.schedules`` builder compiles to the same schedule as qqea.
 
-Builds each case (the same 68 cases and mock two-qubit device as qqea's
-``tools/compare_schedules.py``) with qblox-scheduler, compiles it to device level
-and compares the timing table (start time, duration, port, clock, acquisition flag,
-operation type and its key arguments) with the reference dumped from qqea in
-``tests/schedules/reference/qqea-4de2850.json`` (see the README there).
+Builds each case (qqea's ``tools/compare_schedules.py`` cases on its mock two-qubit device, plus
+``v020_cases`` for what qqea v0.2.0 added) with qblox-scheduler, compiles it to device level and
+compares the timing table (start time, duration, port, clock, acquisition flag, operation type and
+its key arguments) with the reference dumped from qqea v0.2.0 in
+``tests/schedules/reference/qqea-v0.2.0.json`` (see the README there).
+
+Both sides are set up alike (``build_device`` here, ``tools/qqea_side.py`` for qqea): run-time
+knobs at their defaults, an e-f pulse (``rxy12``) on both qubits, the TWPA compile pass installed.
 
 What is expected to differ, and is normalised before comparing:
 
@@ -21,6 +24,8 @@ What is expected to differ, and is normalised before comparing:
   ``qsea.schedules.gates.add_layers`` uses them as anchors where qqea had sub-schedules.
 - A multi-qubit ``Reset`` shows up as the ``IdlePulse`` it compiles to; both count as an
   idle on the baseband clock.
+- The conditional X of the active reset carries its 4 ns buffer as an ``IdlePulse`` in its body
+  (``qsea.schedules.active_reset._conditional_x_body``); that row is dropped.
 
 No instruments are touched: pump generators and the instrument coordinator are fakes,
 and compilation stops before the hardware backend.
@@ -33,10 +38,15 @@ Run it from the repo root in ``qbs_env``::
     python tools/compare_schedules.py
     python tools/compare_schedules.py --only rabi,t1 --verbose
 
-``--device configs/quantum_device.json --reference tests/schedules/reference/qqea-4de2850-lab.json``
-compares the lab device (converted with ``qsea.device``) against qqea built with the
-snapshot it came from. A case that fails on both sides (e.g. a clock left at NaN) counts
-as the same.
+``--device configs/quantum_device.json --reference tests/schedules/reference/qqea-v0.2.0-lab.json``
+compares the lab device against qqea built with the same parameters. A case that fails on both
+sides (e.g. a clock left at NaN) counts as the same.
+
+Make a reference in the ``qblox_env`` stack (Python 3.9, see the README) from a qqea checkout::
+
+    python tools/compare_schedules.py --dump-qqea <qqea checkout> --out qqea-v0.2.0.json
+    python tools/compare_schedules.py --dump-qqea <qqea checkout> --device configs/quantum_device.json \\
+        --out qqea-v0.2.0-lab.json
 """
 
 from __future__ import annotations
@@ -52,7 +62,10 @@ import traceback
 sys.dont_write_bytecode = True
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REFERENCE = os.path.join(REPO, "tests", "schedules", "reference", "qqea-4de2850.json")
+REFERENCE_DIR = os.path.join(REPO, "tests", "schedules", "reference")
+REFERENCE = os.path.join(REFERENCE_DIR, "qqea-v0.2.0.json")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import qqea_side as _qqea_side  # noqa: E402
 
 # Cases left out of the comparison, with the reason (none at the moment).
 PENDING = {}
@@ -98,6 +111,7 @@ ELEMENT_PARAMS = {
         "reset": {"duration": 200e-6},
     },
 }
+EF_PARAMS, EF_QUBITS = _qqea_side.EF_PARAMS, _qqea_side.EF_QUBITS
 EDGE_PARAMS = {
     "pulse_frequency": 259.8e6,
     "pulse_amp": 5.0,
@@ -108,31 +122,45 @@ EDGE_PARAMS = {
 
 
 def build_device(device_path=None):
+    """The mock device (or the device JSON ``device_path``), set up as ``tools/qqea_side.py`` sets up qqea's.
+
+    Run-time knobs back at their defaults, an e-f pulse (``rxy12``) with ``EF_PARAMS`` on qubit1 and qubit2, and
+    the TWPA compile pass installed.
+    """
+    import contextlib
+    import io
+
+    from qsea.schedules import settings
+    from qsea.schedules.elements import add_rxy12
+    from qsea.schedules.twpa import install_twpa_measure
+
+    settings.reset()
     if device_path:
         from qsea.device import load_quantum_device
 
         qd = load_quantum_device(device_path)
-        return qd, qd.get_element("qubit1"), qd.get_element("qubit2")
+    else:
+        from qblox_applications.qblox_scheduler.superconducting.transmon import BasicTransmonElement
+        from qblox_scheduler import QuantumDevice
 
-    from qblox_applications.qblox_scheduler.superconducting.transmon import BasicTransmonElement
-    from qblox_scheduler import QuantumDevice
+        from qsea.schedules.edges import CompositeiSWAPEdge
 
-    from qsea.schedules.edges import CompositeiSWAPEdge
-
-    qd = QuantumDevice(name="compare_device")
-    elements = {}
-    for name, params in ELEMENT_PARAMS.items():
-        q = BasicTransmonElement(name=name)
-        for sub, values in params.items():
-            for p, v in values.items():
-                setattr(getattr(q, sub), p, v)
-        qd.add_element(q)
-        elements[name] = q
-    edge = CompositeiSWAPEdge(parent_element_name="qubit1", child_element_name="qubit2")
-    for p, v in EDGE_PARAMS.items():
-        setattr(edge.iswap, p, v)
-    qd.add_edge(edge)
-    return qd, elements["qubit1"], elements["qubit2"]
+        qd = QuantumDevice(name="compare_device")
+        for name, params in ELEMENT_PARAMS.items():
+            q = BasicTransmonElement(name=name)
+            for sub, values in params.items():
+                for p, v in values.items():
+                    setattr(getattr(q, sub), p, v)
+            qd.add_element(q)
+        edge = CompositeiSWAPEdge(parent_element_name="qubit1", child_element_name="qubit2")
+        for p, v in EDGE_PARAMS.items():
+            setattr(edge.iswap, p, v)
+        qd.add_edge(edge)
+    for name in EF_QUBITS:
+        add_rxy12(name, quantum_device=qd, **EF_PARAMS)
+    with contextlib.redirect_stdout(io.StringIO()):
+        install_twpa_measure(qd)
+    return qd, qd.get_element("qubit1"), qd.get_element("qubit2")
 
 
 class FakeSource:
@@ -197,13 +225,18 @@ class FakeCoordinator:
     def wait_done(self, timeout_sec=None):
         pass
 
+    def stop(self):
+        pass
+
     def retrieve_acquisition(self):
-        return None
+        return getattr(self, "acq", None)
 
 
 def _jsonable(x):
     import numpy as np
 
+    if type(x).__name__ == "Dataset":  # xarray; its repr differs between versions
+        return f"Dataset({sorted(map(str, x.data_vars))})"
     if isinstance(x, np.ndarray):
         return x.tolist()
     if isinstance(x, (np.floating, np.integer)):
@@ -395,7 +428,89 @@ def cases():
             quantum_device=e["qd"], correction_phase=e["mod"].GST_pre_build(
                 pair(e), _gst_circuits(), e["qd"]))),
     ]
-    return c
+    return c + v020_cases()
+
+
+# Run-time knob values of the v0.2.0 cases (qsea.schedules.settings / qqea.schedules.settings)
+DG645 = {"latency": 200e-9, "gap": 100e-9}  # "width": the edge's iswap.pulse_duration
+CONTEXT_PHASE = {"max_gap": 200e-9, "train": [(5.0, -3.0), (7.0, -4.0)]}
+ACTIVE_RESET = {"rounds": 2, "wait": 400e-9, "settle": 200e-9, "lead": 1e-6, "post": 1e-6}
+BASIS_STATES = [(0, 0), (1, 0), (0, 1), (1, 1)]
+
+
+def _package(e, module):
+    """``<package>.schedules.<module>`` of the side being built (qsea or qqea)."""
+    return importlib.import_module(e["mod"].__name__.rsplit(".", 1)[0] + "." + module)
+
+
+def _knobs(e, **knobs):
+    """Set run-time knobs for this case (build_device has reset them); returns ``e``."""
+    settings = _package(e, "settings")
+    if "ISWAP_DG645" in knobs:  # the train's pulses are iSWAPs of the edge's duration
+        width = e["qd"].get_edge("qubit1_qubit2").iswap.pulse_duration
+        knobs["ISWAP_DG645"] = dict(knobs["ISWAP_DG645"], width=width() if callable(width) else width)
+    for k, v in knobs.items():
+        setattr(settings, k, v)
+    if "ACTIVE_RESET" in knobs:
+        import xarray as xr
+
+        e["ic"].acq = xr.Dataset()  # the quantify engine slices the returned dataset
+    return e
+
+
+def v020_cases():
+    """Cases for what qqea v0.2.0 added: run-time knobs, DG645 pump trains, active reset, tomography designs."""
+    sq, tq = "single_qubit", "two_qubit"
+    pair = lambda e: [e["q1"], e["q2"]]  # noqa: E731
+
+    def gst(e, **knobs):
+        _knobs(e, **knobs)
+        return dict(qubit_specifier=pair(e), experiment_list=_gst_circuits(), instrument_coordinator=e["ic"],
+                    quantum_device=e["qd"], correction_phase=e["mod"].GST_pre_build(pair(e), _gst_circuits(), e["qd"]))
+
+    def tomo(e, **knobs):
+        _knobs(e, **knobs)
+        return dict(qubit_specifier=pair(e), operation_state_idx=5760, instrument_coordinator=e["ic"],
+                    quantum_device=e["qd"], correction_phase=e["mod"].tomography_pre_build(pair(e), 5760, e["qd"]))
+
+    def qpt(e, design=None, **knobs):
+        _knobs(e, **knobs)
+        if design:
+            design = _package(e, "tomo_design").TomoDesign.from_presets(**design)
+        ref = design is not None and design.reference == "interleaved"
+        return dict(qubit_specifier=pair(e), operation_state_idx=5760, experiment_list=[0, 7, 40],
+                    instrument_coordinator=e["ic"], quantum_device=e["qd"], design=design, identity_reference=ref,
+                    correction_phase=e["mod"].process_tomography_pre_build(
+                        pair(e), 5760, [0, 7, 40], e["qd"], identity_reference=ref, design=design))
+
+    return [
+        ("v020_gst_lead_settle", tq, "GST_schedule", lambda e: gst(
+            e, ISWAP_LEAD=16e-9, ISWAP_SETTLE=40e-9, ISWAP_CONSECUTIVE_GAP=0.0)),
+        ("v020_gst_dg645", tq, "GST_schedule", lambda e: gst(e, ISWAP_DG645=DG645)),
+        ("v020_gst_context_phase", tq, "GST_schedule", lambda e: gst(e, ISWAP_CONTEXT_PHASE=CONTEXT_PHASE)),
+        ("v020_gst_active_reset", tq, "GST_schedule", lambda e: gst(e, ACTIVE_RESET=ACTIVE_RESET)),
+        ("v020_tomography_active_reset", tq, "tomography_schedule", lambda e: tomo(e, ACTIVE_RESET=ACTIVE_RESET)),
+        ("v020_tomography_dg645", tq, "tomography_schedule", lambda e: tomo(e, ISWAP_DG645=DG645)),
+        ("v020_process_tomography_design", tq, "process_tomography_schedule", lambda e: qpt(
+            e, design=dict(prep="tetra4", meas="pauli3", flip=(0, 1)))),
+        ("v020_process_tomography_active_reset", tq, "process_tomography_schedule", lambda e: qpt(
+            e, ACTIVE_RESET=ACTIVE_RESET)),
+        ("v020_rb_2q_lead", tq, "randomized_benchmarking_schedule", lambda e: dict(
+            qubit_specifier=pair(_knobs(e, ISWAP_LEAD=16e-9, ISWAP_SETTLE=40e-9)), lengths=[1, 2, 1, 1],
+            seeds=[11, 12, 0, 0])),
+        ("v020_iswap_RPE_f_dg645", tq, "iswap_RPE_f", lambda e: dict(
+            qubit_specifier=pair(_knobs(e, ISWAP_DG645=DG645)), lengths=[1, 2], quantum_device=e["qd"])),
+        ("v020_snail_swap_dg645", sq, "SNAIL_swap_dg645_sched", lambda e: dict(
+            pump_duration=400e-9, qubit_specifier=pair(e), qubit_e=[e["q1"]])),
+        ("v020_snail_swap_dg645_knob", sq, "SNAIL_swap_dg645_sched", lambda e: dict(
+            pump_duration=900e-9, qubit_specifier=pair(_knobs(e, ISWAP_DG645=DG645)), qubit_e=[e["q1"]])),
+        ("v020_snail_swap_dg645_bswap", sq, "SNAIL_swap_dg645_sched", lambda e: dict(
+            pump_duration=400e-9, qubit_specifier=pair(e), qubit_e=[e["q1"]], swap_type="bSWAP")),
+        ("v020_snail_swap_dg645_timing", sq, "SNAIL_swap_dg645_timing_sched", lambda e: dict(
+            probe_time=-100e-9, qubit_specifier=pair(e), qubit_e=[e["q1"]])),
+        ("v020_active_reset_test", sq, "active_reset_test_sched", lambda e: dict(
+            qubits=pair(e), prepared_states=BASIS_STATES, rounds=2, wait=400e-9)),
+    ]
 
 
 def _gst_circuits():
@@ -532,7 +647,10 @@ def _norm_rows(rows, new_side):
                                 or r[5] == "IdlePulse(duration=4e-09)"):
                 continue
             body.append([r[0] - PREAMBLE_SHIFT_PS, *r[1:]])
-        rows = body
+        # the 4 ns idle that ends the conditional X body of the active reset (qsea.schedules.active_reset
+        # ._conditional_x_body, in place of the ConditionalOperation's own 4 ns buffer)
+        x_ends = {r[0] + r[1] for r in body if r[5].startswith("X(")}
+        rows = [r for r in body if not (r[5] == "IdlePulse(duration=4e-09)" and r[0] in x_ends)]
     for t, dur, port, clock, is_acq, op in rows:
         name, args = _parse_op(op)
         if name == "DRAGPulse" and not new_side and "beta" in args:
@@ -603,6 +721,16 @@ def compare(ref, new, verbose=False, limit=6):
     return "\n".join(report), counts
 
 
+def dump_qqea(qqea, out, only=(), device_path=None):
+    """Reference side (run in the qblox_env stack): qqea's own dump, set up by ``tools/qqea_side.py``."""
+    import tempfile
+
+    tool = _qqea_side.load_qqea_tool(qqea)
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = _qqea_side.write_snapshot(device_path, None, os.path.join(tmp, "snapshot.json")) if device_path else None
+        tool.dump(os.path.join(qqea, "src"), out, snapshot, list(only))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="", help="comma-separated substrings of case names")
@@ -610,8 +738,14 @@ def main():
     parser.add_argument("--report", help="also write the report to this file")
     parser.add_argument("--device", help="QuantumDevice JSON to build with instead of the mock device")
     parser.add_argument("--reference", default=REFERENCE, help="reference dump (default %(default)s)")
+    parser.add_argument("--dump-qqea", metavar="QQEA", help="make a reference instead: dump the qqea checkout QQEA "
+                        "(in the qblox_env stack) to --out, with --device if given")
+    parser.add_argument("--out", help="output of --dump-qqea")
     args = parser.parse_args()
     only = [o for o in args.only.split(",") if o]
+    if args.dump_qqea:
+        dump_qqea(args.dump_qqea, args.out, only, args.device)
+        return
 
     with open(args.reference) as f:
         ref = json.load(f)
